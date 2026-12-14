@@ -1,0 +1,216 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'sakilahmed01576@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'theme', 'preferredMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'theme', 'preferredMode', 'preferredModelId', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.theme in ['dark', 'light']
+        && data.preferredMode in ['auto', 'fast', 'advanced', 'coding', 'vision']
+        && (!('preferredModelId' in data) || (data.preferredModelId is string && data.preferredModelId.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatThread(data, userId, chatId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'provider', 'modelId', 'mode', 'messageCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'provider', 'modelId', 'mode', 'messageCount', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == chatId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 40
+        && data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 160
+        && data.mode in ['auto', 'fast', 'advanced', 'coding', 'vision']
+        && data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId, chatId, messageId) {
+      return data.keys().hasAll(['id', 'ownerId', 'chatId', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'chatId', 'role', 'content', 'provider', 'modelId', 'latencyMs', 'createdAt'])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.chatId is string && data.chatId == chatId && isValidId(data.chatId)
+        && data.role in ['user', 'assistant', 'system']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 32000
+        && (!('provider' in data) || (data.provider is string && data.provider.size() <= 40))
+        && (!('modelId' in data) || (data.modelId is string && data.modelId.size() <= 160))
+        && (!('latencyMs' in data) || (data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 600000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudioProject(data, userId, projectId) {
+      return data.keys().hasAll(['id', 'ownerId', 'studioType', 'title', 'prompt', 'output', 'provider', 'modelId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'studioType', 'title', 'prompt', 'output', 'provider', 'modelId', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == projectId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.studioType is string && data.studioType.size() >= 1 && data.studioType.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 16000
+        && data.output is string && data.output.size() <= 48000
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 40
+        && data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsageLog(data, userId, usageId) {
+      return data.keys().hasAll(['id', 'ownerId', 'provider', 'modelId', 'studioType', 'latencyMs', 'freeTier', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'provider', 'modelId', 'studioType', 'latencyMs', 'freeTier', 'status', 'createdAt'])
+        && data.id is string && data.id == usageId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 40
+        && data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 160
+        && data.studioType is string && data.studioType.size() >= 1 && data.studioType.size() <= 60
+        && data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 600000
+        && data.freeTier is bool
+        && data.status in ['success', 'error', 'rate_limited']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['freeModeOnly', 'allowPaidIntegrations', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['freeModeOnly', 'allowPaidIntegrations', 'updatedBy', 'updatedAt'])
+        && data.freeModeOnly is bool
+        && data.allowPaidIntegrations is bool
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerified() && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    match /adminConfig/{configId} {
+      allow get: if isValidId(configId) && isVerified();
+      allow list: if isAdmin();
+      allow create: if isValidId(configId) && isAdmin()
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) && isAdmin()
+        && isValidPlatformSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['freeModeOnly', 'allowPaidIntegrations', 'updatedBy', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId)
+        && (isOwner(userId) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'theme', 'preferredMode', 'preferredModelId', 'updatedAt']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /chats/{chatId} {
+        allow get: if isValidId(userId) && isValidId(chatId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId) && isValidId(chatId) && isOwner(userId)
+          && isValidChatThread(incoming(), userId, chatId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(chatId)
+          && isValidChatThread(incoming(), userId, chatId)
+          && (isOwner(userId) || isAdmin())
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'provider', 'modelId', 'mode', 'messageCount', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(chatId) && (isOwner(userId) || isAdmin());
+
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(chatId) && isValidId(messageId) && (isOwner(userId) || isAdmin());
+          allow list: if isValidId(userId) && isValidId(chatId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+          allow create: if isValidId(userId) && isValidId(chatId) && isValidId(messageId) && isOwner(userId)
+            && isValidChatMessage(incoming(), userId, chatId, messageId)
+            && exists(/databases/$(database)/documents/users/$(userId)/chats/$(chatId))
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(chatId) && isValidId(messageId) && (isOwner(userId) || isAdmin());
+        }
+      }
+
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId) && isValidId(projectId) && isOwner(userId)
+          && isValidStudioProject(incoming(), userId, projectId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(projectId)
+          && isValidStudioProject(incoming(), userId, projectId)
+          && (isOwner(userId) || isAdmin())
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'prompt', 'output', 'provider', 'modelId', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /usage/{usageId} {
+        allow get: if isValidId(userId) && isValidId(usageId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId) && isValidId(usageId) && isOwner(userId)
+          && isValidUsageLog(incoming(), userId, usageId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(usageId) && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}

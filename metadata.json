@@ -1,0 +1,6 @@
+{
+  "name": "SAKVO AI",
+  "description": "SAKVO AI — Your World. Your Intelligence. All-in-one multi-provider AI chat, creative studios, video & avatar planning, and developer workspace created by Sakil Ahmed.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
